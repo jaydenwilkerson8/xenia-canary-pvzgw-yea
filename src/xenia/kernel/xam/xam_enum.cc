@@ -7,6 +7,7 @@
  ******************************************************************************
  */
 
+#include "xenia/base/cvar.h"
 #include "xenia/base/logging.h"
 #include "xenia/base/string_util.h"
 #include "xenia/kernel/kernel_state.h"
@@ -17,6 +18,17 @@
 #include "xenia/xbox.h"
 
 #include "third_party/fmt/include/fmt/format.h"
+
+DECLARE_bool(fake_live_signin);
+
+DEFINE_string(title_server_ip, "127.0.0.1",
+              "With fake_live_signin, IPv4 address of the title server that "
+              "titles are told about.",
+              "Kernel");
+DEFINE_string(title_server_info, "",
+              "With fake_live_signin, description of the title server that "
+              "titles are told about. Some titles only accept a known name.",
+              "Kernel");
 
 namespace xe {
 namespace kernel {
@@ -109,6 +121,72 @@ static uint32_t XMPCreateUserPlaylistEnumeratorHandle(
   return X_ERROR_SUCCESS;
 }
 
+struct X_TITLE_SERVER {
+  uint8_t address[4];
+  xe::be<uint32_t> flags;
+  char description[200];
+
+  void Write(X_TITLE_SERVER* out) const {
+    std::memcpy(out, this, sizeof(*this));
+  }
+};
+static_assert_size(X_TITLE_SERVER, 0xD0);
+
+static bool ParseIPv4(const std::string& text, uint8_t (&out)[4]) {
+  uint32_t part = 0;
+  uint32_t value = 0;
+  bool has_digit = false;
+  for (size_t i = 0; i <= text.size(); ++i) {
+    if (i == text.size() || text[i] == '.') {
+      if (!has_digit || part > 3) {
+        return false;
+      }
+      out[part++] = static_cast<uint8_t>(value);
+      value = 0;
+      has_digit = false;
+    } else if (text[i] >= '0' && text[i] <= '9') {
+      value = value * 10 + (text[i] - '0');
+      has_digit = true;
+      if (value > 255) {
+        return false;
+      }
+    } else {
+      return false;
+    }
+  }
+  return part == 4;
+}
+
+static uint32_t XTitleServerCreateEnumeratorHandle(
+    uint32_t user_index, uint32_t app_id, uint32_t open_message,
+    uint32_t close_message, uint32_t extra_size, uint32_t item_count,
+    uint32_t flags, uint32_t& out_enum_handle) {
+  auto e = object_ref<XStaticEnumerator<X_TITLE_SERVER>>(
+      new XStaticEnumerator<X_TITLE_SERVER>(kernel_state(), item_count));
+
+  auto result = e->Initialize(user_index, app_id, open_message, close_message,
+                              flags, extra_size, nullptr);
+  if (XFAILED(result)) {
+    return result;
+  }
+
+  X_TITLE_SERVER server = {};
+  if (cvars::fake_live_signin &&
+      ParseIPv4(cvars::title_server_ip, server.address)) {
+    xe::string_util::copy_truncating(server.description,
+                                     cvars::title_server_info,
+                                     sizeof(server.description));
+    e->AppendItem(server);
+  }
+
+  XELOGI("XTitleServerCreateEnumerator: {} server(s), ip '{}', info '{}'",
+         e->item_count(), cvars::title_server_ip, cvars::title_server_info);
+
+  out_enum_handle = e->handle();
+  return X_ERROR_SUCCESS;
+}
+
+constexpr uint32_t XTitleServerCreateEnumeratorMessage = 0x58039;
 constexpr uint32_t XMPCreateUserPlaylistEnumeratorMessage = 0x70026;
 
 dword_result_t XamCreateEnumeratorHandle_entry(
@@ -119,6 +197,11 @@ dword_result_t XamCreateEnumeratorHandle_entry(
   X_STATUS result = 0;
 
   switch (open_message) {
+    case XTitleServerCreateEnumeratorMessage: {
+      result = XTitleServerCreateEnumeratorHandle(
+          user_index, app_id, open_message, close_message, extra_size,
+          item_count, flags, enum_handle);
+    } break;
     case XMPCreateUserPlaylistEnumeratorMessage: {
       result = XMPCreateUserPlaylistEnumeratorHandle(
           user_index, app_id, open_message, close_message, extra_size,

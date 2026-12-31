@@ -673,7 +673,18 @@ dword_result_t NetDll_XNetQosServiceLookup_entry(dword_t caller, dword_t flags,
   if (pqos) {
     auto qos_guest = kernel_memory()->SystemHeapAlloc(sizeof(XNQOS));
     auto qos = kernel_memory()->TranslateVirtual<XNQOS*>(qos_guest);
-    qos->count = qos->count_pending = 0;
+    std::memset(qos, 0, sizeof(XNQOS));
+    if (cvars::fake_live_signin) {
+      // Report a completed, healthy probe of the Live service.
+      qos->count = 1;
+      qos->info[0].flags = 0x01 | 0x02 | 0x10;
+      qos->info[0].probes_xmit = 24;
+      qos->info[0].probes_recv = 24;
+      qos->info[0].rtt_min_in_msecs = 10;
+      qos->info[0].rtt_med_in_msecs = 10;
+      qos->info[0].up_bits_per_sec = 5 * 1024 * 1024;
+      qos->info[0].down_bits_per_sec = 5 * 1024 * 1024;
+    }
     *pqos = qos_guest;
   }
   if (event_handle) {
@@ -695,6 +706,53 @@ dword_result_t NetDll_XNetQosRelease_entry(dword_t caller,
   return 0;
 }
 DECLARE_XAM_EXPORT1(NetDll_XNetQosRelease, kNetworking, kStub);
+
+dword_result_t XNetLogonGetTitleID_entry(dword_t service_id) {
+  return kernel_state()->title_id();
+}
+DECLARE_XAM_EXPORT1(XNetLogonGetTitleID, kNetworking, kStub);
+
+dword_result_t NetDll_XnpLogonGetStatus_entry(dword_t caller,
+                                              lpvoid_t gateway_ptr,
+                                              lpdword_t reason_ptr) {
+  if (reason_ptr) {
+    *reason_ptr = 0;
+  }
+  // Connected or idle.
+  return cvars::fake_live_signin ? 6 : 0;
+}
+DECLARE_XAM_EXPORT1(NetDll_XnpLogonGetStatus, kNetworking, kStub);
+
+dword_result_t NetDll_XNetServerToInAddr_entry(dword_t caller,
+                                               dword_t server_addr,
+                                               dword_t service_id,
+                                               pointer_t<in_addr> pina) {
+  XELOGI("XNetServerToInAddr: server {:08X} service {:08X}",
+         server_addr.value(), service_id.value());
+  if (!cvars::fake_live_signin || !pina) {
+    return uint32_t(X_WSAError::X_WSAEINVAL);
+  }
+  pina->s_addr = htonl(server_addr.value());
+  return 0;
+}
+DECLARE_XAM_EXPORT1(NetDll_XNetServerToInAddr, kNetworking, kStub);
+
+dword_result_t NetDll_XNetUnregisterInAddr_entry(dword_t caller, dword_t addr) {
+  return 0;
+}
+DECLARE_XAM_EXPORT1(NetDll_XNetUnregisterInAddr, kNetworking, kStub);
+
+dword_result_t NetDll_XNetConnect_entry(dword_t caller, dword_t addr) {
+  XELOGI("XNetConnect: address {:08X}", addr.value());
+  return cvars::fake_live_signin ? 0 : uint32_t(X_WSAError::X_WSAEINVAL);
+}
+DECLARE_XAM_EXPORT1(NetDll_XNetConnect, kNetworking, kStub);
+
+dword_result_t NetDll_XNetGetConnectStatus_entry(dword_t caller, dword_t addr) {
+  // Connected or idle.
+  return cvars::fake_live_signin ? 2 : 0;
+}
+DECLARE_XAM_EXPORT1(NetDll_XNetGetConnectStatus, kNetworking, kStub);
 
 dword_result_t NetDll_XNetQosListen_entry(dword_t caller, lpvoid_t id,
                                           lpvoid_t data, dword_t data_size,
