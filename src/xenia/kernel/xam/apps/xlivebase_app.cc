@@ -9,7 +9,10 @@
 
 #include "xenia/kernel/xam/apps/xlivebase_app.h"
 
+#include "xenia/base/cvar.h"
 #include "xenia/base/logging.h"
+
+DECLARE_bool(fake_live_signin);
 
 namespace xe {
 namespace kernel {
@@ -45,7 +48,8 @@ X_HRESULT XLiveBaseApp::DispatchMessageSync(uint32_t message,
          - Return is Saved elsewhere and used here
       */
       XELOGD("XLiveBaseLogonGetHR, implemented in netplay");
-      return 0x001510F1;  // X_ONLINE_S_LOGON_DISCONNECTED
+      // X_ONLINE_S_LOGON_CONNECTION_ESTABLISHED / X_ONLINE_S_LOGON_DISCONNECTED
+      return cvars::fake_live_signin ? 0x001510F0 : 0x001510F1;
     }
     case 0x00058004: {
       /* Notes:
@@ -61,6 +65,10 @@ X_HRESULT XLiveBaseApp::DispatchMessageSync(uint32_t message,
       // Buffer only set when online
       assert_true(!buffer_length || buffer_length == 4);
       XELOGD("XLiveBaseGetNatType({:08X})", buffer_ptr);
+      if (cvars::fake_live_signin) {
+        xe::store_and_swap<uint32_t>(buffer, 1);  // Open
+        return X_E_SUCCESS;
+      }
       return 0x80151802;  // X_ONLINE_E_LOGON_NOT_LOGGED_ON
     }
     case 0x00058007: {

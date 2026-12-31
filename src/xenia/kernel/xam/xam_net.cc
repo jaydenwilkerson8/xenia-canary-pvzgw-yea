@@ -32,6 +32,8 @@
 #include <sys/socket.h>
 #endif
 
+DECLARE_bool(fake_live_signin);
+
 namespace xe {
 namespace kernel {
 namespace xam {
@@ -250,6 +252,10 @@ dword_result_t NetDll_XNetCleanup_entry(dword_t caller, lpvoid_t params) {
 DECLARE_XAM_EXPORT1(NetDll_XNetCleanup, kNetworking, kImplemented);
 
 dword_result_t XNetLogonGetMachineID_entry(lpqword_t machine_id_ptr) {
+  if (cvars::fake_live_signin) {
+    *machine_id_ptr = 0xFA000000CCCCCCCCull;
+    return X_ERROR_SUCCESS;
+  }
   // See Netplay
   *machine_id_ptr = 0;
   return 0x80151802;  // X_ERROR_LOGON_NOT_LOGGED_ON;
@@ -534,6 +540,15 @@ dword_result_t NetDll_XNetGetTitleXnAddr_entry(dword_t caller,
 
   std::memset(addr_ptr->abOnline, 0, 20);
 
+  if (cvars::fake_live_signin) {
+    addr_ptr->inaOnline.s_addr = htonl(INADDR_LOOPBACK);
+    addr_ptr->wPortOnline = 3074;
+    return XnAddrStatus::XNET_GET_XNADDR_STATIC |
+           XnAddrStatus::XNET_GET_XNADDR_GATEWAY |
+           XnAddrStatus::XNET_GET_XNADDR_DNS |
+           XnAddrStatus::XNET_GET_XNADDR_ONLINE;
+  }
+
   return XnAddrStatus::XNET_GET_XNADDR_STATIC;
 }
 DECLARE_XAM_EXPORT1(NetDll_XNetGetTitleXnAddr, kNetworking, kStub);
@@ -598,7 +613,8 @@ struct XEthernetStatus {
 };
 
 dword_result_t NetDll_XNetGetEthernetLinkStatus_entry(dword_t caller) {
-  return 0;
+  // Active, 100 Mbps, full duplex.
+  return cvars::fake_live_signin ? 0x0B : 0;
 }
 DECLARE_XAM_EXPORT1(NetDll_XNetGetEthernetLinkStatus, kNetworking, kStub);
 

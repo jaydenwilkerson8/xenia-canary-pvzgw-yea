@@ -46,6 +46,11 @@ DEFINE_bool(allow_incompatible_title_update, false,
 DEFINE_uint32(kernel_build_version, 1888, "Define current kernel version",
               "Kernel");
 
+DEFINE_bool(fake_live_signin, false,
+            "Report Live-enabled profiles as signed in to Xbox Live without "
+            "contacting any server. For local, offline testing only.",
+            "Kernel");
+
 DECLARE_string(cl);
 
 namespace xe {
@@ -1365,10 +1370,12 @@ void KernelState::RegisterNotifyListener(XNotifyListener* listener) {
   }
   if (!has_notified_live_startup_ && listener->mask() & kXNotifyLive) {
     has_notified_live_startup_ = true;
-    // X_ONLINE_S_LOGON_DISCONNECTED
-    listener->EnqueueNotification(kXNotificationLiveConnectionChanged,
-                                  0x001510F1L);
-    listener->EnqueueNotification(kXNotificationLiveLinkStateChanged, 0);
+    // X_ONLINE_S_LOGON_CONNECTION_ESTABLISHED or X_ONLINE_S_LOGON_DISCONNECTED
+    listener->EnqueueNotification(
+        kXNotificationLiveConnectionChanged,
+        cvars::fake_live_signin ? 0x001510F0L : 0x001510F1L);
+    listener->EnqueueNotification(kXNotificationLiveLinkStateChanged,
+                                  cvars::fake_live_signin ? 1 : 0);
   }
 
   if (!has_notified_xmp_startup_ && listener->mask() & kXNotifyXmp) {
