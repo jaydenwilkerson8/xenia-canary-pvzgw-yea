@@ -34,6 +34,12 @@
 
 DECLARE_bool(fake_live_signin);
 
+DEFINE_string(
+    net_redirect_ip, "",
+    "IPv4 address that every title server lookup resolves to, such as "
+    "127.0.0.1 for a server on this PC. Empty makes lookups fail.",
+    "Kernel");
+
 namespace xe {
 namespace kernel {
 namespace xam {
@@ -622,10 +628,22 @@ dword_result_t NetDll_XNetDnsLookup_entry(dword_t caller, lpstring_t host,
                                           dword_t event_handle,
                                           lpdword_t pdns) {
   // TODO(gibbed): actually implement this
+  const uint32_t redirect_ip = cvars::net_redirect_ip.empty()
+                                   ? INADDR_NONE
+                                   : inet_addr(cvars::net_redirect_ip.c_str());
+  XELOGI("XNetDnsLookup: host '{}' -> {}", host ? host.value() : "",
+         redirect_ip != INADDR_NONE ? cvars::net_redirect_ip : "failed");
   if (pdns) {
     auto dns_guest = kernel_memory()->SystemHeapAlloc(sizeof(XNDNS));
     auto dns = kernel_memory()->TranslateVirtual<XNDNS*>(dns_guest);
-    dns->status = 1;  // non-zero = error
+    std::memset(dns, 0, sizeof(XNDNS));
+    if (redirect_ip != INADDR_NONE) {
+      dns->status = 0;
+      dns->cina = 1;
+      dns->aina[0].s_addr = redirect_ip;
+    } else {
+      dns->status = 1;  // non-zero = error
+    }
     *pdns = dns_guest;
   }
   if (event_handle) {
@@ -922,6 +940,12 @@ dword_result_t NetDll_connect_entry(dword_t caller, dword_t socket_handle,
     XThread::SetLastError(uint32_t(X_WSAError::X_WSAENOTSOCK));
     return -1;
   }
+
+  const auto name_in =
+      kernel_memory()->TranslateVirtual<XSOCKADDR_IN*>(name.guest_address());
+  XELOGI("NetDll_connect: address {:08X} port {}",
+         static_cast<uint32_t>(name_in->sin_addr),
+         static_cast<uint16_t>(name_in->sin_port));
 
   N_XSOCKADDR native_name(name);
   X_STATUS status = socket->Connect(&native_name, namelen);
